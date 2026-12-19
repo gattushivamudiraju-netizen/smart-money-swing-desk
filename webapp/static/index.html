@@ -301,7 +301,7 @@ function demoBoard(){const items=Object.values(dboard.items),rs=dboard.closed.ma
   return {items,closed:dboard.closed,updated:live?.now_ist,summary:{watching:items.filter(i=>i.status==='WATCHING').length,entered:items.filter(i=>i.status==='ENTERED').length,target_open:items.filter(i=>i.status==='TARGET').length,closed:rs.length,win_rate_pct:rs.length?+(w.length/rs.length*100).toFixed(1):null,avg_r:rs.length?+(rs.reduce((a,b)=>a+b,0)/rs.length).toFixed(2):null,total_r:rs.length?+rs.reduce((a,b)=>a+b,0).toFixed(2):null}};}
 const WHY={STOPPED:'Stop-loss hit',T2:'Target 2 hit',STOP_AFTER_T1:'Target 1 hit, rest out at entry',EXPIRED:'Expired',TARGET:'Target 1 hit, holding for Target 2',ENTERED:'Entered',WATCHING:'Watching'};
 function bcard(it){
-  const q=live?.rows?.[it.symbol],px=q?.ltp??it.last??it.exit,closed=it.exit!=null;
+  const q=live?.rows?.[it.symbol],sc=snap?.stocks?.find(s=>s.symbol===it.symbol),px=q?.ltp??it.last??it.exit??sc?.close,closed=it.exit!=null;
   let right='',mid='';
   if(it.status==='WATCHING'){const d=px?(it.trigger/px-1)*100:null;right=px?`₹${num(px)}`:'';mid=`${d!=null?esc(d.toFixed(1))+'% below entry trigger':'waiting for a price'} · score ${num(it.score,0)}${it.plan_ok?'':' · watch-only levels'}`;}
   else if(!closed){const r=px&&it.risk?(px-it.entry)/it.risk:null;right=`₹${num(px)} <span class="${pc(px-it.entry)}">${esc(pct((px/it.entry-1)*100,2))}</span>`;mid=`Entered ₹${num(it.entry)} ${esc(dmy(it.entry_time))} ${esc(hm(it.entry_time).slice(0,5))} · ${r!=null?esc((r>0?'+':'')+r.toFixed(2))+'R now':''}${it.late?' · entered late (extended)':''}`;}
