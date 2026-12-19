@@ -89,13 +89,22 @@ class NSEClient:
                 r = self.session.get(url, timeout=self.timeout)
                 if r.status_code == 404:
                     self.fail_streak = 0
+                    self.block_streak = 0
                     return None
                 if r.status_code in (401, 403):
+                    # NSE refuses some networks (often cloud servers). Stop after a few refusals in a row
+                    # so a blocked run moves on to the fallback instead of retrying for an hour.
+                    self.block_streak = getattr(self, "block_streak", 0) + 1
+                    if self.block_streak >= 6:
+                        self.unreachable = True
+                        log.error("NSE is refusing downloads from this network - stopping NSE downloads")
+                        return None
                     self._warmed = False
                     self.warm_up()
                     continue
                 r.raise_for_status()
                 self.fail_streak = 0
+                self.block_streak = 0
                 return r.content
             except (requests.ConnectionError, requests.Timeout) as exc:
                 self.fail_streak += 1
