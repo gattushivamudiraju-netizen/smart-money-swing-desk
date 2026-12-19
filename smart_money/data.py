@@ -27,7 +27,7 @@ def fetch(settings: Settings, days: int = 300, with_fo: bool = True, fo_days: in
     end = end or _last_publishable_day()
     status: dict = {"fetched_at_ist": now_ist().isoformat(timespec="seconds"), "end": str(end)}
 
-    dates = trading_days_back(days, end)
+    dates = trading_days_back(days, end)[::-1]   # newest first: if NSE starts refusing older files, the recent ones are already in
     got = 0
     for i, d in enumerate(dates, 1):
         if nse.bhavdata_full(d) is not None:

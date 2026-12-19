@@ -38,19 +38,40 @@ class YahooClient:
         self._last = 0.0
         self.blocked_until = 0.0
 
+    def _warm(self) -> None:
+        """Get Yahoo's session cookie and crumb, as a browser would. Shared servers are often
+        rate-limited without them."""
+        self._warmed = True
+        try:
+            self.s.get("https://fc.yahoo.com", timeout=self.timeout, allow_redirects=True)
+            r = self.s.get("https://query2.finance.yahoo.com/v1/test/getcrumb", timeout=self.timeout)
+            if r.status_code == 200 and r.text and "<" not in r.text:
+                self.crumb = r.text.strip()
+        except requests.RequestException as exc:
+            log.debug("yahoo warm-up: %s", exc)
+
     def _get(self, symbol: str, params: dict) -> dict | None:
         if time.time() < self.blocked_until:
             return None
-        wait = self.min_gap - (time.time() - self._last)
-        if wait > 0:
-            time.sleep(wait)
-        self._last = time.time()
-        try:
-            r = self.s.get(BASE + requests.utils.quote(ysym(symbol)), params=params, timeout=self.timeout)
-        except requests.RequestException as exc:
-            log.debug("yahoo %s: %s", symbol, exc)
-            return None
-        if r.status_code == 429:
+        for attempt in range(3):
+            wait = self.min_gap - (time.time() - self._last)
+            if wait > 0:
+                time.sleep(wait)
+            self._last = time.time()
+            host = BASE if attempt % 2 == 0 else BASE.replace("query1", "query2")
+            p = dict(params, **({"crumb": self.crumb} if getattr(self, "crumb", None) else {}))
+            try:
+                r = self.s.get(host + requests.utils.quote(ysym(symbol)), params=p, timeout=self.timeout)
+            except requests.RequestException as exc:
+                log.debug("yahoo %s: %s", symbol, exc)
+                return None
+            if r.status_code == 429:
+                if not getattr(self, "_warmed", False):
+                    self._warm()
+                time.sleep(2 + 3 * attempt)
+                continue
+            break
+        else:
             log.warning("Yahoo is rate-limiting - pausing Yahoo requests for 2 minutes")
             self.blocked_until = time.time() + 120
             return None

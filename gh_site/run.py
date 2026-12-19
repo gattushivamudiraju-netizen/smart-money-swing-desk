@@ -41,6 +41,7 @@ def main(argv: list[str]) -> int:
     have = ((eng.snapshot or {}).get("eod_date") or "")[:10]
     evening = mode == "evening" or (mode == "auto" and (not eng.snapshot or have < str(_last_publishable_day(now))))
     if evening:
+        clean_marks(eng)
         eng.run_evening()
         if eng.snapshot and (want_bt or not eng.backtest_path.exists() or now.weekday() == 4):
             eng.backtest_running = True
@@ -55,6 +56,23 @@ def main(argv: list[str]) -> int:
 
     write_site(eng)
     return 0
+
+
+def clean_marks(eng: Engine) -> None:
+    """Once: forget 'file missing' markers saved by an early run that NSE refused, so those days are tried again."""
+    from smart_money.nse import MISSING_MARK
+    base = eng.settings().data_dir / "nse"
+    flag = base / ".marks_cleaned_v1"
+    if flag.exists() or not base.exists():
+        return
+    n = 0
+    for sub in ("bhav", "indices"):
+        for p in (base / sub).glob("*.csv"):
+            if p.stat().st_size == len(MISSING_MARK) and p.read_bytes() == MISSING_MARK:
+                p.unlink()
+                n += 1
+    flag.write_text(str(n))
+    eng.note(f"Cleared {n} old 'missing day' markers")
 
 
 def write_site(eng: Engine) -> None:
