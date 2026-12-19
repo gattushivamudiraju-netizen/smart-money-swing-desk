@@ -143,7 +143,7 @@ class NSEClient:
         data = self.get_bytes(url)
         path.parent.mkdir(parents=True, exist_ok=True)
         if data is None:
-            if remember_missing and not self.unreachable and self.fail_streak == 0:
+            if remember_missing and not self.unreachable and self.fail_streak == 0 and not getattr(self, "block_streak", 0):
                 path.write_bytes(MISSING_MARK)
             return None
         path.write_bytes(data)
