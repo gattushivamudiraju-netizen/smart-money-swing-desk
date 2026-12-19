@@ -1,0 +1,81 @@
+"""Build the static website for GitHub Pages (run by .github/workflows/site.yml).
+
+    python -m gh_site.run [auto|evening|prices] [--backtest]
+
+* evening : download end-of-day data (NSE, Yahoo fallback), score, update watchlists
+* prices  : fetch the latest prices (Upstox if the UPSTOX_ACCESS_TOKEN secret is set,
+            otherwise Yahoo), move stocks on the trade board, send Telegram alerts for moves
+* auto    : evening when the scan is missing or a newer trading day is due, otherwise prices
+
+Writes site/index.html and site/data/{snapshot,live,backtest}.json. The page reads those
+files and refreshes itself; GitHub's schedule decides how often they change.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from smart_money.nse import now_ist  # noqa: E402
+from webapp.engine import Engine, _last_publishable_day, market_open_now  # noqa: E402
+
+log = logging.getLogger("gh_site")
+
+
+def main(argv: list[str]) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    mode = argv[0] if argv and not argv[0].startswith("--") else "auto"
+    want_bt = "--backtest" in argv
+    now = now_ist()
+    eng = Engine(ROOT)
+    eng.note(f"Run started ({mode})")
+    if eng.has_token():
+        eng.check_token(force=True)
+        eng.note(eng.token_state["msg"])
+
+    have = ((eng.snapshot or {}).get("eod_date") or "")[:10]
+    evening = mode == "evening" or (mode == "auto" and (not eng.snapshot or have < str(_last_publishable_day(now))))
+    if evening:
+        eng.run_evening()
+        if eng.snapshot and (want_bt or not eng.backtest_path.exists() or now.weekday() == 4):
+            eng.backtest_running = True
+            eng._run_backtest()
+
+    if eng.snapshot:
+        yahoo = eng.price_mode() == "yahoo"
+        eng._refresh_quotes(now, yahoo)          # blocking refresh for this run
+        moved = eng.update_board()
+        if moved and market_open_now(now):
+            eng._send("Trade board update (paper tracking, not orders):\n" + "\n".join(moved[:10]))
+
+    write_site(eng)
+    return 0
+
+
+def write_site(eng: Engine) -> None:
+    site = ROOT / "site"
+    data = site / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "webapp" / "static" / "index.html", site / "index.html")
+    (site / ".nojekyll").write_text("")
+    snap = eng.snapshot
+    live = eng.live() if snap else {"now_ist": now_ist().isoformat(timespec="seconds"), "market_open": False,
+                                    "rows": {}, "board": {"items": [], "closed": [], "summary": {}}, "source": ""}
+    status = eng.status()
+    status["token"] = (eng.token_state["msg"] if eng.has_token()
+                       else "No Upstox token yet - using free Yahoo prices. Add UPSTOX_ACCESS_TOKEN as a repository secret later.")
+    files = {"snapshot": {"snapshot": snap, "version": status["snapshot_version"]},
+             "live": {"live": live, "status": status},
+             "backtest": {"backtest": eng.backtest(), "running": False}}
+    for name, obj in files.items():
+        (data / f"{name}.json").write_text(json.dumps(obj, default=str), encoding="utf-8")
+    log.info("Site written: %s", ", ".join(f"{k}.json" for k in files))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
